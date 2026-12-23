@@ -1,0 +1,132 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "@fontsource-variable/archivo/wdth.css";
+@import "@fontsource-variable/spline-sans-mono";
+
+@custom-variant dark (&:is(.dark *));
+
+/* Plum surfaces with one marigold accent. Green and red are kept for build results. */
+:root {
+  --radius: 0.5rem;
+  --background: #f7f5f9;
+  --surface: #ffffff;
+  --foreground: #221b2b;
+  --muted: #ece8f0;
+  --muted-foreground: #645a70;
+  --border: #dcd6e2;
+  --input: #a79db3;
+  --primary: #f2b84b;
+  --primary-foreground: #2a1e05;
+  --link: #7d4f00;
+  --accent: #ece8f0;
+  --destructive: #bf3527;
+  --ring: #9a6500;
+  --success: #17876a;
+  --failure: #d0402f;
+  --warning: #b86e00;
+}
+
+.dark {
+  --background: #17141d;
+  --surface: #1f1b26;
+  --foreground: #f0ecf4;
+  --muted: #2a2533;
+  --muted-foreground: #aca3b8;
+  --border: #353040;
+  --input: #6d6480;
+  --primary: #f2b84b;
+  --primary-foreground: #2a1e05;
+  --link: #f5c566;
+  --accent: #2f2939;
+  --destructive: #f0796a;
+  --ring: #f2b84b;
+  --success: #2fa583;
+  --failure: #ee6352;
+  --warning: #e8a33a;
+}
+
+@theme inline {
+  --font-sans: "Archivo Variable", system-ui, sans-serif;
+  --font-mono: "Spline Sans Mono Variable", ui-monospace, monospace;
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-foreground: var(--foreground);
+  --color-card: var(--surface);
+  --color-card-foreground: var(--foreground);
+  --color-popover: var(--surface);
+  --color-popover-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-secondary: var(--muted);
+  --color-secondary-foreground: var(--foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-link: var(--link);
+  --color-destructive: var(--destructive);
+  --color-ring: var(--ring);
+  --color-success: var(--success);
+  --color-failure: var(--failure);
+  --color-warning: var(--warning);
+  --animate-bar: bar 700ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+
+  @keyframes bar {
+    from {
+      transform: scaleY(0);
+    }
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  html {
+    scroll-padding-top: 5rem;
+  }
+  body {
+    @apply bg-background font-sans text-foreground antialiased;
+  }
+  /* Headings use the same family, set wider. */
+  h1,
+  h2,
+  h3 {
+    font-stretch: 116%;
+    font-weight: 600;
+    text-wrap: balance;
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+@utility link {
+  color: var(--link);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--link) 45%, transparent);
+  text-underline-offset: 3px;
+  &:hover {
+    text-decoration-color: currentColor;
+  }
+}

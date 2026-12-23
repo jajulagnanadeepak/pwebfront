@@ -1,0 +1,12 @@
+.venv
+**/__pycache__
+.pytest_cache
+.ruff_cache
+**/node_modules
+Dockerfile
+# Never bake secrets into an image.
+.env
+.env.*
+*.pem
+*.key
+*.crt

@@ -1,0 +1,262 @@
+# PWeb Deployment, local stack.
+# Run scripts/setup-env.ps1 (Windows) or scripts/setup-env.sh once, then:
+#   docker compose up --build --detach
+#
+# Every port is published on 127.0.0.1 only. Only the build worker can reach Docker: it has
+# no published port and is not on the web network. Build containers never see the socket.
+#
+# Hosting: the hosting agent unpacks ready builds into `site-files` and writes the gateway's
+# site routes into `gateway-routes`. Nginx (`sites`) serves the files read-only; Traefik
+# (`gateway`) routes http://<project>.localhost and https://<project>.localhost to it.
+
+name: pweb-deployment
+
+x-settings: &settings
+  environment: &settings-environment
+    PWEB_ENVIRONMENT: ${PWEB_ENVIRONMENT:-development}
+    PWEB_DB_HOST: postgres
+    PWEB_DB_PORT: 5432
+    PWEB_DB_NAME: pweb
+    PWEB_DB_USER: pweb
+    PWEB_DB_PASSWORD: ${PWEB_DB_PASSWORD:?Run scripts/setup-env first}
+    PWEB_JWT_SECRET: ${PWEB_JWT_SECRET:?Run scripts/setup-env first}
+    PWEB_SESSION_HOURS: ${PWEB_SESSION_HOURS:-12}
+    PWEB_COOKIE_SECURE: ${PWEB_COOKIE_SECURE:-false}
+    PWEB_ENCRYPTION_KEY: ${PWEB_ENCRYPTION_KEY:?Run scripts/setup-env first}
+    PWEB_ENCRYPTION_KEYS_PREVIOUS: ${PWEB_ENCRYPTION_KEYS_PREVIOUS:-}
+    PWEB_ALLOWED_ORIGINS: ${PWEB_ALLOWED_ORIGINS:-http://localhost:3000,http://localhost:8080}
+    PWEB_ALLOW_REGISTRATION: ${PWEB_ALLOW_REGISTRATION:-true}
+    PWEB_SITES_DOMAIN: ${PWEB_SITES_DOMAIN:-localhost}
+    PWEB_SITES_HTTP_PORT: ${PWEB_SITES_HTTP_PORT:-80}
+    PWEB_SITES_HTTPS_PORT: ${PWEB_SITES_HTTPS_PORT:-443}
+    PWEB_SITES_HTTPS: ${PWEB_SITES_HTTPS:-true}
+    PWEB_HOSTING_KEEP_RELEASES: ${PWEB_HOSTING_KEEP_RELEASES:-10}
+    PWEB_ARTIFACT_KEEP: ${PWEB_ARTIFACT_KEEP:-20}
+    PWEB_HOSTING_POLL_SECONDS: ${PWEB_HOSTING_POLL_SECONDS:-5}
+    PWEB_GITHUB_WEBHOOK_SECRET: ${PWEB_GITHUB_WEBHOOK_SECRET:-}
+    PWEB_WEBHOOK_MAX_AGE_SECONDS: ${PWEB_WEBHOOK_MAX_AGE_SECONDS:-86400}
+    PWEB_DNS_NAMESERVERS: ${PWEB_DNS_NAMESERVERS:-}
+    PWEB_PUBLIC_URL: ${PWEB_PUBLIC_URL:-http://localhost:3000}
+    PWEB_GITHUB_APP_ID: ${PWEB_GITHUB_APP_ID:-}
+    PWEB_GITHUB_APP_SLUG: ${PWEB_GITHUB_APP_SLUG:-}
+    PWEB_GITHUB_CLIENT_ID: ${PWEB_GITHUB_CLIENT_ID:-}
+    PWEB_GITHUB_CLIENT_SECRET: ${PWEB_GITHUB_CLIENT_SECRET:-}
+    PWEB_GITHUB_PRIVATE_KEY: ${PWEB_GITHUB_PRIVATE_KEY:-}
+    PWEB_BUILD_MEMORY_MB: ${PWEB_BUILD_MEMORY_MB:-2048}
+    PWEB_BUILD_CPUS: ${PWEB_BUILD_CPUS:-2}
+    PWEB_BUILD_DISK_MB: ${PWEB_BUILD_DISK_MB:-2048}
+    PWEB_BUILD_TIMEOUT_SECONDS: ${PWEB_BUILD_TIMEOUT_SECONDS:-900}
+    PWEB_BUILD_NETWORK_DURING_BUILD: ${PWEB_BUILD_NETWORK_DURING_BUILD:-false}
+    PWEB_WORKER_CONCURRENCY: ${PWEB_WORKER_CONCURRENCY:-1}
+    PWEB_WORKER_MAX_ACTIVE: ${PWEB_WORKER_MAX_ACTIVE:-4}
+    PWEB_WORKER_MAX_PER_OWNER: ${PWEB_WORKER_MAX_PER_OWNER:-2}
+    PWEB_RATE_LIMIT_ENABLED: ${PWEB_RATE_LIMIT_ENABLED:-true}
+    PWEB_METRICS_TOKEN: ${PWEB_METRICS_TOKEN:-}
+    PWEB_LOG_FORMAT: ${PWEB_LOG_FORMAT:-text}
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+
+x-backend: &backend
+  <<: *settings
+  build: { context: ./backend, target: api }
+  image: pweb-deployment/backend
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: pweb
+      POSTGRES_USER: pweb
+      POSTGRES_PASSWORD: ${PWEB_DB_PASSWORD:?Run scripts/setup-env first}
+    volumes:
+      - database:/var/lib/postgresql
+    ports:
+      - "127.0.0.1:${PWEB_DB_PORT:-5433}:5432"
+    networks: [data]
+    mem_limit: 1g
+    cpus: 2
+    pids_limit: 256
+    healthcheck:
+      # -h makes this wait for the real server, not the one that runs during first setup.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "pweb", "-d", "pweb"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  # Runs once per start, before the API.
+  migrate:
+    <<: *backend
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+    healthcheck: { disable: true }
+    networks: [data]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  backend:
+    <<: *backend
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${PWEB_BACKEND_PORT:-8000}:8000"
+    volumes:
+      - artifacts:/var/lib/pweb/artifacts:ro
+    environment:
+      <<: *settings-environment
+      # The serving path, checked by /api/health: through Traefik to Nginx, and Nginx alone.
+      PWEB_GATEWAY_HEALTH_URL: http://gateway:8080/__pweb/health
+      PWEB_SITES_HEALTH_URL: http://sites:8080/__pweb/health
+      # Believe X-Forwarded-For only from Docker's private networks: the dashboard's proxy and
+      # the gateway. Do not publish the backend port on a shared host.
+      FORWARDED_ALLOW_IPS: ${PWEB_TRUSTED_PROXIES:-172.16.0.0/12,192.168.0.0/16,10.0.0.0/8,127.0.0.1}
+    networks: [data, web]
+    mem_limit: 512m
+    # Argon2 uses four threads per password hash; with fewer CPUs, a few sign-ins at once use
+    # up the quota and Docker pauses every request until the next period.
+    cpus: 4
+    pids_limit: 128
+    depends_on:
+      postgres: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+
+  # Builds deployments. The Docker socket gives it control of the Docker host, so it runs no
+  # user code itself, serves nothing, and is reachable from no other service. User code runs
+  # only in the build containers it starts, which have no socket, no capabilities and limits.
+  worker:
+    <<: *settings
+    build: { context: ./backend, target: worker }
+    image: pweb-deployment/worker
+    restart: unless-stopped
+    stop_grace_period: 45s
+    # Not root: the socket's group is enough. On Linux, set PWEB_DOCKER_GID to its group.
+    group_add: ["${PWEB_DOCKER_GID:-0}"]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - artifacts:/var/lib/pweb/artifacts
+    networks: [data]
+    # The worker's own process; build containers have their own limits (PWEB_BUILD_*).
+    mem_limit: 512m
+    cpus: 1
+    pids_limit: 256
+    depends_on:
+      postgres: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        PWEB_API_INTERNAL_URL: http://backend:8000
+    image: pweb-deployment/frontend
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${PWEB_FRONTEND_PORT:-3000}:3000"
+    networks: [web]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: ["/tmp:size=64m", "/app/.next/cache:size=64m,uid=1000,gid=1000"]
+    mem_limit: 512m
+    cpus: 1
+    pids_limit: 128
+    depends_on:
+      backend: { condition: service_healthy }
+
+  # Keeps what is served in step with the database: unpacks ready builds, switches hostnames
+  # atomically, writes the gateway's site routes and local HTTPS certificates. No Docker
+  # socket, no port, data network only. If it stops, sites keep serving what they served.
+  hosting:
+    <<: *settings
+    build: { context: ./backend, target: hosting }
+    image: pweb-deployment/hosting
+    restart: unless-stopped
+    volumes:
+      - artifacts:/var/lib/pweb/artifacts:ro
+      - site-files:/srv/sites
+      - gateway-routes:/var/lib/pweb/routes
+      - hosting-ca:/var/lib/pweb/ca
+    environment:
+      <<: *settings-environment
+      PWEB_GATEWAY_ROUTES_DIR: /etc/traefik/dynamic
+    networks: [data]
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 64
+    depends_on:
+      postgres: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+
+  # Serves the site files, read-only. Which hostname serves which release is decided by the
+  # links the hosting agent switches; Nginx itself never reloads.
+  sites:
+    image: nginxinc/nginx-unprivileged:stable-alpine
+    restart: unless-stopped
+    volumes:
+      - ./infrastructure/nginx/sites.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./infrastructure/nginx/pages:/usr/share/nginx/pweb:ro
+      - site-files:/srv/sites:ro
+    networks: [web]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: ["/tmp:size=64m"]
+    mem_limit: 128m
+    cpus: 1
+    pids_limit: 64
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/__pweb/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    depends_on:
+      # Its first mount gives the site-files volume the agent's owner.
+      hosting: { condition: service_healthy }
+
+  # One entry point: the dashboard on localhost, and sites on every other hostname, over HTTP
+  # (port 80) and HTTPS (port 443). Routes come from files, so it never talks to Docker.
+  gateway:
+    image: traefik:v3.6
+    restart: unless-stopped
+    # The hosting agent's user, so it can read the site certificates' keys (mode 0600).
+    user: "10001:10001"
+    volumes:
+      - ./infrastructure/traefik/traefik.yml:/etc/traefik/traefik.yml:ro
+      # Writable only so Docker can place platform.yml inside it; Traefik writes nothing.
+      - gateway-routes:/etc/traefik/dynamic
+      - ./infrastructure/traefik/routes.yml:/etc/traefik/dynamic/platform.yml:ro
+    ports:
+      - "127.0.0.1:${PWEB_GATEWAY_PORT:-8080}:8080"
+      - "127.0.0.1:${PWEB_SITES_HTTP_PORT:-80}:8080"
+      - "127.0.0.1:${PWEB_SITES_HTTPS_PORT:-443}:8443"
+    networks: [web]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    read_only: true
+    mem_limit: 256m
+    cpus: 1
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    depends_on:
+      frontend: { condition: service_healthy }
+      sites: { condition: service_healthy }
+      hosting: { condition: service_healthy }
+
+networks:
+  data:
+  web:
+
+volumes:
+  database:
+  # Finished builds (.tar.gz and manifest). Written by the worker; the API and the hosting
+  # agent read them.
+  artifacts:
+  # Unpacked releases and hostname links. Written by the hosting agent; Nginx reads them.
+  site-files:
+  # Traefik's site routes and certificates. Written by the hosting agent; Traefik reads them.
+  gateway-routes:
+  # The local certificate authority. Only the hosting agent mounts it.
+  hosting-ca:

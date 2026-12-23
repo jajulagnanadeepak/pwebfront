@@ -1,0 +1,51 @@
+[project]
+name = "pweb-backend"
+version = "0.1.0"
+description = "PWeb Deployment API"
+requires-python = ">=3.13"
+dependencies = [
+    "alembic>=1.20.1",
+    "argon2-cffi>=25.1.0",
+    "cryptography>=51.0.1",
+    "dnspython>=2.9.2",
+    "fastapi>=0.168.4",
+    "httpx2>=2.18.1",
+    "idna>=3.22",
+    "psycopg[binary]>=3.3.10",
+    "pydantic-settings>=2.16.4",
+    "pydantic[email]>=2.14.4",
+    "pyjwt>=2.15.1",
+    "sqlalchemy>=2.1.10",
+    "uvicorn[standard]>=0.58.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q --strict-markers"
+markers = [
+    "docker: runs real builds in Docker (skipped when Docker is not running)",
+    "network: reaches the internet beyond the npm registry (GitHub)",
+    "stack: drives the running Docker Compose stack (set PWEB_STACK_URL to run)",
+]
+filterwarnings = ["error::sqlalchemy.exc.SAWarning"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "SIM", "RUF"]
+ignore = ["B008"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S"]
+"migrations/versions/*" = ["E501"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+]

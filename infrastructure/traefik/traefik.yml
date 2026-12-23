@@ -1,0 +1,30 @@
+# Static configuration. Routes come from files, so Traefik needs no access to Docker.
+#   /etc/traefik/dynamic/platform.yml   the dashboard, the API and the catch-all (this repo)
+#   /etc/traefik/dynamic/sites.yml      one router per site hostname (the hosting agent)
+entryPoints:
+  web:
+    address: ":8080"
+  websecure:
+    address: ":8443"
+    http:
+      tls: {}
+  ping:
+    address: "127.0.0.1:8082"
+
+ping:
+  entryPoint: ping
+
+providers:
+  file:
+    directory: /etc/traefik/dynamic
+    watch: true
+
+api:
+  dashboard: false
+
+log:
+  level: INFO
+
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false

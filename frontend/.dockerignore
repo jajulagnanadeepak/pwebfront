@@ -1,0 +1,11 @@
+node_modules
+.next
+Dockerfile
+**/*.test.ts*
+src/test
+# Never bake secrets into an image.
+.env
+.env.*
+*.pem
+*.key
+*.crt

@@ -1,0 +1,48 @@
+# Platform routes. Mounted as /etc/traefik/dynamic/platform.yml, beside the sites.yml file
+# that the hosting agent writes with one router per site hostname (priority 10).
+http:
+  routers:
+    api:
+      rule: "(Host(`localhost`) || Host(`127.0.0.1`)) && PathPrefix(`/api`)"
+      entryPoints: [web]
+      service: backend
+      priority: 100
+    dashboard:
+      rule: "Host(`localhost`) || Host(`127.0.0.1`)"
+      entryPoints: [web]
+      service: frontend
+      priority: 50
+    # Any hostname no site claims: Nginx answers with the "nothing is served here" page.
+    unknown-site:
+      rule: "PathPrefix(`/`)"
+      entryPoints: [web, websecure]
+      service: sites
+      middlewares: [pweb-files]
+      priority: 1
+
+  middlewares:
+    # Single-page apps: Nginx answers paths without a file with /index.html.
+    pweb-spa:
+      headers:
+        customRequestHeaders:
+          X-PWeb-Fallback: "spa"
+    # Every other site: an empty value removes the header, so visitors cannot ask for it.
+    pweb-files:
+      headers:
+        customRequestHeaders:
+          X-PWeb-Fallback: ""
+
+  services:
+    backend:
+      loadBalancer:
+        servers: [{ url: "http://backend:8000" }]
+    frontend:
+      loadBalancer:
+        servers: [{ url: "http://frontend:3000" }]
+    sites:
+      loadBalancer:
+        servers: [{ url: "http://sites:8080" }]
+        healthCheck:
+          path: /__pweb/health
+          interval: 10s
+          timeout: 3s

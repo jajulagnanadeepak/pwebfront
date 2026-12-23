@@ -1,0 +1,37 @@
+# Local build artifacts, releases and certificates outside Docker
+.data/
+*.tar.gz
+
+# Secrets
+.env
+.env.*
+!.env.example
+# Keys and certificates, such as the local CA exported for trusting it (pweb-local-ca.crt),
+# a GitHub App private key, or anything else that must never be committed.
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+
+# Node
+node_modules/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+
+# Tests
+test-results/
+playwright-report/
+
+# Editors and systems
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
